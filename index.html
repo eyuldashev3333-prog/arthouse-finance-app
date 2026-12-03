@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Pul hisobi</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:#0B1F44;background:#E9F0FA;padding-bottom:calc(86px + env(safe-area-inset-bottom))}
+header{background:linear-gradient(135deg,#0B2A5B,#1F5FD0);color:#fff;padding:calc(16px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px)) 18px 54px;position:relative;overflow:hidden}
+header:after{content:"";position:absolute;top:0;bottom:0;width:90px;left:-120px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.18),transparent);animation:sh 3.5s ease-in-out infinite}
+@keyframes sh{50%,to{left:120%}}
+h1{font-size:22px}header p{font-size:13px;color:#BFD3F5}
+main{margin:-36px 12px 0;position:relative}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.tile,.box{background:#fff;border-radius:18px;box-shadow:0 6px 20px rgba(11,42,91,.08);animation:up .5s cubic-bezier(.2,.8,.2,1) both}
+.tile{padding:14px}.tile small{color:#667799;font-size:12px;display:block}.tile b{display:block;font-size:17px;font-variant-numeric:tabular-nums;margin-top:3px}
+.box{overflow:hidden;margin-bottom:12px}.box h2{font-size:13px;color:#667799;padding:12px 16px 6px}
+.row{display:flex;gap:10px;padding:11px 16px;border-top:1px solid #EDF2FA;animation:up .45s cubic-bezier(.2,.8,.2,1) both}
+.row i{width:9px;height:9px;border-radius:5px;background:#0A6CFF;margin-top:7px;flex:none}
+.g{flex:1;min-width:0;overflow-wrap:anywhere}.top{display:flex;justify-content:space-between;gap:10px}.top span{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600}
+.sub{font-size:12px;color:#667799}em{font-style:normal;font-size:11px;font-weight:700;background:#DCEBFF;color:#0B2A5B;border-radius:9px;padding:2px 7px;margin-left:6px}
+em.late{background:#0A6CFF;color:#fff}
+@keyframes up{from{opacity:0;transform:translateY(14px)}}
+.chips{display:flex;gap:8px;margin-bottom:10px;overflow-x:auto}
+button{font:650 13px system-ui,sans-serif;border:0;border-radius:12px;padding:9px 13px;background:#fff;color:#0B2A5B;white-space:nowrap;transition:transform .15s,background .25s}
+button:active{transform:scale(.93)}button.on{background:#0A6CFF;color:#fff}
+nav{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;gap:4px;background:#fff;border-radius:20px;padding:7px;box-shadow:0 8px 28px rgba(11,42,91,.18)}
+nav button{flex:1;padding:10px 2px;font-size:12px}
+.empty{padding:26px 16px;text-align:center;color:#667799}
+.person{cursor:pointer}
+</style>
+</head>
+<body>
+<header><h1 id="title">Pul hisobi</h1><p id="note">Yuklanmoqda…</p></header>
+<main id="main"></main>
+<nav id="nav"></nav>
+<script>
+'use strict';
+const API = 'https://ygnfdneroanqtedsnchs.supabase.co/functions/v1/finance-api';
+const W = window.Telegram && Telegram.WebApp;
+const TABS = [['home', 'Umumiy'], ['receivable', 'Qarzdorlar'], ['payable', 'Qarzlarim'], ['aylanma', 'Aylanma'], ['expenses', 'Xarajatlar']];
+let data = null, tab = 'home', sort = 'sum', person = null;
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// amounts arrive as exact decimal strings and are summed as integer hundredths
+const cents = (s) => { const m = /^(-?)(\d+)(?:\.(\d{1,2}))?/.exec(String(s)); const v = BigInt(m[2]) * 100n + BigInt((m[3] || '').padEnd(2, '0')); return m[1] ? -v : v; };
+const money = (v, c) => { const a = v < 0n ? -v : v; return String(a / 100n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + (a % 100n ? '.' + String(a % 100n).padStart(2, '0') : '') + (c === 'UZS' ? ' soʻm' : ' $'); };
+const when = (iso) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)).replace(',', ' ·');
+const day = (d) => d.split('-').reverse().join('.');
+const today = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+const sum = (list, field) => ['UZS', 'USD'].map((c) => [c, list.filter((x) => x.currency === c).reduce((t, x) => t + cents(x[field]), 0n)])
+  .filter(([, v]) => v !== 0n).map(([c, v]) => money(v, c)).join('<br>') || '0';
+
+let n = 0;
+const delay = () => `style="animation-delay:${Math.min(n++, 14) * 0.045}s"`;
+const row = (left, right, sub, id) => `<div class="row${id ? ' person' : ''}" ${id ? `data-id="${id}"` : ''} ${delay()}><i></i><div class="g"><div class="top"><b>${left}</b><span>${right}</span></div>${sub ? `<div class="sub">${sub}</div>` : ''}</div></div>`;
+const box = (title, rows) => `<div class="box" ${delay()}>${title ? `<h2>${title}</h2>` : ''}${rows.length ? rows.join('') : '<div class="empty">Hozircha yozuv yoʻq</div>'}</div>`;
+
+function debtRows(list) {
+  return list.map((d) => {
+    const mutual = data.debts.some((o) => o.id === d.id && o.direction !== d.direction);
+    const due = d.due ? `muddat: ${day(d.due)}${d.due < today() ? '<em class="late">muddati oʻtgan</em>' : ''}` : 'muddat belgilanmagan';
+    return row(esc(d.name), money(cents(d.balance), d.currency), due + (mutual ? '<em>oʻzaro qarz</em>' : ''), d.id);
+  });
+}
+const sorters = {
+  sum: (a, b) => a.currency.localeCompare(b.currency) || Number(cents(b.balance) - cents(a.balance)),
+  name: (a, b) => a.name.localeCompare(b.name),
+  due: (a, b) => (a.due || '9999').localeCompare(b.due || '9999'),
+  late: (a, b) => (b.due || '').localeCompare(a.due || ''),
+};
+const expenseRow = (e) => row(esc(e.title), money(cents(e.amount), e.currency), `${when(e.occurred_at)} · ${e.source === 'aylanma' ? 'aylanma: ' + esc(e.name) : 'oʻz hisobingiz'}`);
+const KIND = { 'receivable:loan': 'qarz berdingiz', 'payable:loan': 'qarz oldingiz', 'receivable:repayment': 'sizga qaytardi', 'payable:repayment': 'siz qaytardingiz', 'payable:expense_debt': 'xarajatdan qarz' };
+const historyRow = (h) => {
+  const v = cents(h.amount);
+  const what = h.kind === 'reversal' ? 'bekor qilindi' : h.kind === 'spent' ? (v < 0n ? 'bekor: ' : 'xarajat: ') + esc(h.title) : KIND[h.direction + ':' + h.kind];
+  return row(what, money(v < 0n ? -v : v, h.currency), when(h.occurred_at));
+};
+
+function render() {
+  n = 0;
+  const of = (dir) => data.debts.filter((d) => d.direction === dir);
+  let title = TABS.find((t) => t[0] === tab)[1], html = '';
+  if (person) {
+    const mine = data.history.filter((h) => h.id === person);
+    const debts = data.debts.filter((d) => d.id === person);
+    title = (mine[0] || debts[0] || {}).name || '';
+    html = box('Hozirgi holat', debts.map((d) => row(d.direction === 'receivable' ? 'Sizga qarzi' : 'Sizning qarzingiz', money(cents(d.balance), d.currency), d.due ? 'muddat: ' + day(d.due) : '')))
+      + box('Tarix', mine.map(historyRow));
+  } else if (tab === 'home') {
+    const month = today().slice(0, 7);
+    const spent = data.expenses.filter((e) => new Date(Date.parse(e.occurred_at) + 5 * 3600e3).toISOString().startsWith(month));
+    const tile = (label, value) => `<div class="tile" ${delay()}><small>${label}</small><b>${value}</b></div>`;
+    html = `<div class="grid">${tile('Sizga qarzdorlar', sum(of('receivable'), 'balance'))}${tile('Sizning qarzingiz', sum(of('payable'), 'balance'))}${tile('Qoʻlingizdagi aylanma', sum(data.held, 'amount'))}${tile('Shu oy xarajat', sum(spent, 'amount'))}</div>`
+      + box('Soʻnggi xarajatlar', data.expenses.slice(0, 5).map(expenseRow));
+    title = 'Pul hisobi';
+  } else if (tab === 'receivable' || tab === 'payable') {
+    html = `<div class="chips">${[['sum', 'Katta summa'], ['due', 'Muddat ↑'], ['late', 'Muddat ↓'], ['name', 'Ism']].map(([k, t]) => `<button data-sort="${k}" class="${sort === k ? 'on' : ''}">${t}</button>`).join('')}</div>`
+      + `<div class="grid" style="grid-template-columns:1fr"><div class="tile" ${delay()}><small>Jami</small><b>${sum(of(tab), 'balance')}</b></div></div>`
+      + box('', debtRows(of(tab).sort(sorters[sort])));
+  } else if (tab === 'aylanma') {
+    html = box('Qoʻlingizdagi pul', data.held.map((h) => row(esc(h.name), money(cents(h.amount), h.currency), '', h.id)))
+      + box('Aylanmadan xarajatlar', data.expenses.filter((e) => e.source === 'aylanma').map(expenseRow));
+  } else html = box('Barcha xarajatlar', data.expenses.map(expenseRow));
+  document.getElementById('title').textContent = title;
+  document.getElementById('note').textContent = '1 $ = ' + money(cents(data.rate), 'UZS');
+  document.getElementById('main').innerHTML = html;
+  document.getElementById('nav').innerHTML = TABS.map(([k, t]) => `<button data-tab="${k}" class="${tab === k && !person ? 'on' : ''}">${t}</button>`).join('');
+  if (W && W.BackButton) person ? W.BackButton.show() : W.BackButton.hide();
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-tab],[data-sort],[data-id]');
+  if (!t || !data) return;
+  if (t.dataset.tab) { tab = t.dataset.tab; person = null; scrollTo(0, 0); }
+  else if (t.dataset.sort) sort = t.dataset.sort;
+  else { person = Number(t.dataset.id); scrollTo(0, 0); }
+  if (W && W.HapticFeedback) W.HapticFeedback.selectionChanged();
+  render();
+});
+
+async function load() {
+  try {
+    const r = await fetch(API, { headers: { 'x-telegram-init-data': W ? W.initData : '' } });
+    if (!r.ok) throw new Error(r.status === 403 ? 'Ruxsat yoʻq. Ilovani bot ichidan oching.' : 'Maʼlumot olinmadi.');
+    data = await r.json();
+    render();
+  } catch (e) {
+    document.getElementById('note').textContent = e.message.startsWith('Ruxsat') ? e.message : 'Maʼlumot olinmadi. Birozdan keyin qayta oching.';
+  }
+}
+
+if (W) {
+  W.ready(); W.expand();
+  if (W.isVersionAtLeast('8.0') && /android|ios/.test(W.platform)) W.requestFullscreen();
+  if (W.isVersionAtLeast('7.7')) W.disableVerticalSwipes();
+  W.setHeaderColor('#0B2A5B'); W.setBackgroundColor('#E9F0FA');
+  W.BackButton.onClick(() => { person = null; render(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+}
+load();
+</script>
+</body>
+</html>
