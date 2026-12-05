@@ -142,23 +142,29 @@ const empty = (icon, text) => `<div class="empty"><div class="ico">${ic(icon)}</
 const listCard = (title, sub, rows, ifEmpty) => `<div ${anim('rc')}><div class="rh"><b>${title}</b>${sub ? `<div>${sub}</div>` : ''}</div>${rows.length ? rows.join('') : ifEmpty}</div>`;
 const rrow = (cls, left, right, why, id) => `<div class="rrow ${cls}${id ? ' tap' : ''}"${id ? ` data-id="${id}"` : ''}><i></i><div class="g"><div class="t"><b>${left}</b><span>${right}</span></div>${why ? `<div class="why">${why}</div>` : ''}</div></div>`;
 
+const LAST = { 'receivable:loan':'berdingiz', 'payable:loan':'oldingiz', 'receivable:repayment':'qaytardi', 'payable:repayment':'qaytardingiz', 'payable:expense_debt':'xarajatdan qarz' };
+// dot colour per advice; the reason itself is the text line (pill only for an overdue date, so nothing is said twice)
+const ADVICE = { late:['s-late','Muddati oʻtgan'], wait_plan:['s-due',''], wait_recent:['s-due',''], ask:['s-none',''] };
+// the same marks and texts as in the bot (computed on the server by the same code)
 function debtRows(list) {
   return list.map((d) => {
-    const mutual = data.debts.some((o) => o.id === d.id && o.direction !== d.direction);
-    const late = d.due && d.due < today();
-    const cls = late ? 's-late' : d.due ? 's-due' : 's-none';
-    const pill = late ? '<em class="pill">Muddati oʻtgan</em>' : d.due ? '<em class="pill">Muddat bor</em>' : '';
-    const why = (d.due ? `muddat: ${day(d.due)}` : 'muddat belgilanmagan') + pill + (mutual ? '<em class="pill" style="--pb:#EDF2FA;--pt:#667799">Oʻzaro qarz</em>' : '');
+    const [cls, pillText] = d.advice ? ADVICE[d.advice] : [d.overdue ? 's-late' : d.due ? 's-due' : 's-none', d.overdue ? 'Muddati oʻtgan' : ''];
+    const parts = [];
+    if (cents(d.held) > 0n) parts.push(`uning pulidan qoʻlingizda: ${money(cents(d.held), d.currency)}`);
+    if (d.last) parts.push(`${dt(d.last.at).day} ${LAST[d.last.kind] || ''} ${num(cents(d.last.amount))}`);
+    if (d.adviceText) parts.push(esc(d.adviceText));
+    else if (d.due) parts.push(`qaytarish: ${day(d.due)} · ${money(cents(d.dueLeft), d.currency)}`);
+    const why = parts.join('<br>') + (pillText ? `<em class="pill">${pillText}</em>` : '')
+      + (d.mutual.length ? '<em class="pill" style="--pb:#EDF2FA;--pt:#667799">Oʻzaro qarz</em>' : '');
     return rrow(cls, esc(d.name), money(cents(d.balance), d.currency), why, d.id);
   });
 }
 const sorters = {
   sum: (x, y) => x.currency.localeCompare(y.currency) || (cents(y.balance) > cents(x.balance) ? 1 : -1),
   name: (x, y) => x.name.localeCompare(y.name),
-  due: (x, y) => (x.due || '9999').localeCompare(y.due || '9999'),
+  due: (x, y) => (x.due || '9999').localeCompare(y.due || '9999') || x.name.localeCompare(y.name),
   late: (x, y) => (y.due || '').localeCompare(x.due || ''),
 };
-const KIND = { 'receivable:loan':'Qarz berildi', 'payable:loan':'Qarz olindi', 'receivable:repayment':'Qaytardi', 'payable:repayment':'Qaytardingiz', 'payable:expense_debt':'Xarajatdan qarz' };
 
 function expenseTable(list) {
   if (!list.length) return empty('receipt', 'Hozircha xarajat yoʻq');
@@ -173,7 +179,8 @@ function car(c) {
   const left = total - paid, months = (total + monthly - 1n) / monthly, done = left <= 0n ? months : paid / monthly;
   let next = null;
   if (left > 0n && c.first_due) {
-    const [y, m, d] = c.first_due.split('-').map(Number);
+    const [y, m, d0] = c.first_due.split('-').map(Number);
+    const d = c.pay_day || d0; // the payment day is kept apart so the 31st stays the 31st
     const k = m - 1 + Number(done), last = new Date(Date.UTC(y, k + 1, 0)).getUTCDate();
     next = new Date(Date.UTC(y, k, Math.min(d, last))).toISOString().slice(0, 10);
   }
@@ -188,7 +195,8 @@ function car(c) {
     <div class="kv"><span>Toʻlangan</span><b>${money(paid, c.currency)}</b></div>
     <div class="kv"><span>Qolgan</span><b style="color:var(--ink)">${money(left > 0n ? left : 0n, c.currency)}</b></div>
     ${pays.length ? `<table><tr><th>Sana va vaqt</th><th>Voqea</th><th class="num">Summa</th></tr>${pays.map((p) => { const t = dt(p.paid_at), v = cents(p.amount); return `<tr><td>${t.day}<div class="d">${t.time}</div></td><td>${p.reversal ? 'Bekor qilindi' : 'Toʻlandi'}</td><td class="num">${num(v < 0n ? -v : v)}</td></tr>`; }).join('')}</table>` : ''}
-    ${next ? `<div class="card sky" style="margin:10px 0 0;padding:12px 14px"><b>Keyingi toʻlov: ${day(next)}</b><div class="small">${money(nextAmount, c.currency)}</div></div>` : left <= 0n ? '<div class="card sky" style="margin:10px 0 0;padding:12px 14px"><b>Toʻliq toʻlangan</b></div>' : ''}</div>`;
+    ${next ? `<div class="card sky" style="margin:10px 0 0;padding:12px 14px"><b>Keyingi toʻlov: ${day(next)}</b><div class="small">${money(nextAmount, c.currency)}</div></div>` : left <= 0n ? '<div class="card sky" style="margin:10px 0 0;padding:12px 14px"><b>Toʻliq toʻlangan</b></div>'
+      : `<div class="small" style="margin-top:10px">Toʻlov kuni yozilmagan. Botga yozing: «${esc(c.name)} har oy 15-sanada» — keyingi sana va eslatma chiqadi.</div>`}</div>`;
 }
 
 function carTotals(list) {
@@ -203,18 +211,29 @@ function render() {
   const of = (dir) => data.debts.filter((d) => d.direction === dir);
   let html = '', sec = TABS.find((t) => t[0] === tab)[1];
   if (person) {
-    const rows = data.history.filter((h) => h.id === person);
+    // newest first; every record, with what was owed and what of his money was in hand right after it
+    const rows = data.events.filter((h) => h.id === person).sort((a, b) => b.at.localeCompare(a.at));
     const debts = data.debts.filter((d) => d.id === person);
-    const name = (rows[0] || debts[0] || {}).name || '';
+    const hold = data.held.filter((h) => h.id === person);
+    const plan = data.plans.filter((p) => p.id === person && !p.covered);
+    const name = (rows[0] || debts[0] || hold[0] || {}).name || '';
     sec = 'Odam';
     html = `<button class="back" data-back="1">${ic('back')}Orqaga</button>` + head('Hisob-kitob · sanalar', esc(name))
-      + `<div ${anim('card')}><div class="namehead"><h2>Hozirgi holat</h2></div>${debts.length ? debts.map((d) => `<div class="kv"><span>${d.direction === 'receivable' ? 'Sizga qarzi' : 'Sizning qarzingiz'}</span><b style="color:var(--ink)">${money(cents(d.balance), d.currency)}</b></div>`).join('') : '<div class="small">Qarz yoʻq</div>'}</div>`
-      + `<div ${anim('card')}><div class="namehead"><h2>Tarix</h2>${debts[0] ? `<span class="chip s">Qarz: ${num(cents(debts[0].balance))}</span>` : ''}</div>${rows.length ? `<table><tr><th>Sana va vaqt</th><th>Voqea</th><th class="num">Summa</th><th class="num">Qoldiq</th></tr>${rows.map((h) => {
-          const v = cents(h.amount), t = dt(h.occurred_at);
-          const what = h.kind === 'reversal' ? 'Bekor qilindi' : h.kind === 'spent' ? (v < 0n ? 'Bekor: ' : 'Xarajat: ') + esc(h.title) : KIND[h.direction + ':' + h.kind];
-          const cls = h.kind === 'spent' ? '' : v < 0n ? 'minus' : 'plus';
-          const sign = h.kind === 'spent' ? '' : v < 0n ? '− ' : '+ ';
-          return `<tr><td>${t.day}<div class="d">${t.time}</div></td><td>${what}</td><td class="num ${cls}">${sign}${num(v < 0n ? -v : v)}</td><td class="num">${h.left == null ? '—' : num(cents(h.left))}</td></tr>`;
+      + `<div ${anim('card')}><div class="namehead"><h2>Hozirgi holat</h2></div>${debts.length ? debts.map((d) => `<div class="kv"><span>${d.direction === 'receivable' ? 'U sizga qarz' : 'Siz unga qarzsiz'}</span><b style="color:var(--ink)">${money(cents(d.balance), d.currency)}</b></div>`).join('') : '<div class="small">Qarz yoʻq</div>'}`
+      + hold.map((h) => `<div class="kv"><span>Uning pulidan qoʻlingizda</span><b>${money(cents(h.amount), h.currency)}</b></div>`).join('')
+      + (debts.some((d) => d.direction === 'receivable') && debts.some((d) => d.direction === 'payable') ? '<div class="small" style="margin-top:6px">Oʻzaro qarz: ikkalasi alohida turadi, hech narsa ayirilmagan.</div>' : '')
+      + (debts.find((d) => d.adviceText) ? `<div class="card sky" style="margin:10px 0 0;padding:12px 14px"><b>${esc(debts.find((d) => d.adviceText).adviceText)}</b></div>` : '') + '</div>'
+      + (plan.length ? `<div ${anim('card')}><div class="namehead"><h2>Kelishuv</h2><span class="chip s">${plan[0].direction === 'receivable' ? 'u qaytaradi' : 'siz qaytarasiz'}</span></div>${plan.map((p) => `<div class="kv"><span>${day(p.due)}${p.overdue ? ' · muddati oʻtgan' : p.next ? ' · keyingi' : ''}</span><b>${money(cents(p.left), p.currency)}</b></div>`).join('')}</div>` : '')
+      + `<div ${anim('card')}><div class="namehead"><h2>Tarix</h2><span class="chip s">${rows.length} ta yozuv</span></div>${rows.length ? `<table><tr><th>Sana va vaqt</th><th>Voqea · keyin</th><th class="num">Summa</th></tr>${rows.map((h) => {
+          const v = cents(h.signed), t = dt(h.at);
+          // what was owed, and how much of his money was in hand, right after this record
+          const after = [`${h.direction === 'receivable' ? 'u sizga qarz' : 'qarzingiz'}: ${num(cents(h.owedAfter))}${h.isExpense ? (cents(h.newDebt) > 0n ? ` (+${num(cents(h.newDebt))} yangi)` : ' (oʻzgarmadi)') : ''}`,
+            h.heldAfter == null ? '' : `qoʻlingizda: ${num(cents(h.heldAfter))}`].filter(Boolean).join('<br>');
+          const what = `<b style="color:var(--ink);font-weight:600">${esc(h.label)}</b>` + (h.title ? `<div class="d" style="white-space:normal">${esc(h.title)}</div>` : '')
+            + `<div class="d" style="white-space:normal;margin-top:3px">${after}</div>`;
+          const amount = h.isExpense ? num(v < 0n ? -v : v) : (v < 0n ? '− ' : '+ ') + num(v < 0n ? -v : v);
+          const cls = h.isExpense ? '' : v < 0n ? 'minus' : 'plus';
+          return `<tr><td>${t.day}<div class="d">${t.time}</div></td><td>${what}</td><td class="num ${cls}">${amount}</td></tr>`;
         }).join('')}</table>` : empty('list', 'Yozuvlar yoʻq')}</div>`;
   } else if (tab === 'home') {
     const month = today().slice(0, 7);
@@ -223,7 +242,9 @@ function render() {
     html = head('Bugun · ' + day(today()), 'Pul hisobi', 'Barcha yozuvlar asosida, sana va vaqti bilan.')
       + `<div class="grid">${tile('in', 'Sizga qarzdorlar', sumHtml(of('receivable'), 'balance'))}${tile('out', 'Sizning qarzingiz', sumHtml(of('payable'), 'balance'))}${tile('swap', 'Qoʻlingizdagi aylanma', sumHtml(data.held, 'amount'))}${tile('receipt', 'Shu oy xarajat', sumHtml(spent, 'amount'))}</div>`
       + `<div ${anim('card navy')}><div class="rate"><div class="ico dark" style="margin:0;background:rgba(255,255,255,.14)">${ic('swap')}</div><div><div class="small">Dollar kursi</div><div class="big">1 $ = ${money(cents(data.rate), 'UZS')}</div></div></div></div>`
-      + listCard('Soʻnggi xarajatlar', 'oxirgi 5 ta yozuv', data.expenses.slice(0, 5).map((e) => rrow(e.source === 'aylanma' ? 's-due' : 's-none', esc(e.title), money(cents(e.amount), e.currency), `${dt(e.occurred_at).day} · ${dt(e.occurred_at).time} · ${e.source === 'aylanma' ? 'aylanma: ' + esc(e.name) : 'oʻz hisobingiz'}`)), empty('receipt', 'Hozircha xarajat yoʻq'));
+      + listCard('Soʻnggi xarajatlar', 'oxirgi 5 ta yozuv', data.expenses.slice(0, 5).map((e) => rrow(e.source === 'aylanma' ? 's-due' : 's-none', esc(e.title), money(cents(e.amount), e.currency), `${dt(e.occurred_at).day} · ${dt(e.occurred_at).time} · ${e.source === 'aylanma' ? 'aylanma: ' + esc(e.name) : 'oʻz hisobingiz'}`)), empty('receipt', 'Hozircha xarajat yoʻq'))
+      + listCard('Eslatmalar', 'qoʻyilgan eslatmalar, sanasi bilan', (data.reminders || []).map((r) => rrow(r.status === 'sent' ? 's-late' : 's-due', esc(r.text), `${dt(r.due_at).day} · ${dt(r.due_at).time}`,
+          [r.person && esc(r.person), r.car && esc(r.car), r.status === 'sent' ? 'yuborilgan, «Bajarildi» bosilmagan' : ''].filter(Boolean).join(' · '))), empty('cal', 'Hozircha eslatma yoʻq'));
   } else if (tab === 'receivable' || tab === 'payable') {
     const list = of(tab).sort(sorters[sort]);
     html = head(tab === 'receivable' ? 'Sizga qarzdorlar' : 'Siz qarzdorsiz', tab === 'receivable' ? 'Qarzdorlarim' : 'Qarzlarim', 'Odamni bosing — butun tarix sanalar bilan ochiladi.')
