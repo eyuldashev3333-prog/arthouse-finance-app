@@ -171,17 +171,31 @@ function expenseTable(list) {
 function car(c) {
   const total = cents(c.total), monthly = cents(c.monthly), paid = cents(c.paid_before) + cents(c.paid_in_bot);
   const left = total - paid, months = (total + monthly - 1n) / monthly, done = left <= 0n ? months : paid / monthly;
-  const [y, m, d] = c.first_due.split('-').map(Number);
-  const k = m - 1 + Number(done), last = new Date(Date.UTC(y, k + 1, 0)).getUTCDate();
-  const next = left > 0n ? new Date(Date.UTC(y, k, Math.min(d, last))).toISOString().slice(0, 10) : null;
+  let next = null;
+  if (left > 0n && c.first_due) {
+    const [y, m, d] = c.first_due.split('-').map(Number);
+    const k = m - 1 + Number(done), last = new Date(Date.UTC(y, k + 1, 0)).getUTCDate();
+    next = new Date(Date.UTC(y, k, Math.min(d, last))).toISOString().slice(0, 10);
+  }
+  const pays = (data.carPayments || []).filter((p) => p.id === c.id);
+  const since = !c.first_due && c.created_at ? dt(c.created_at).day : '';
   const nextAmount = left > 0n ? (left < monthly - paid % monthly ? left : monthly - paid % monthly) : 0n;
   const pct = total > 0n ? Number(paid * 1000n / total) / 10 : 0;
   return `<div ${anim('card')}><div style="display:flex;gap:12px;align-items:center"><div class="ico" style="margin:0">${ic('car')}</div><div style="flex:1"><b style="font-size:16px">${esc(c.name)}</b><div class="small">${done} / ${months} oy toʻlangan</div></div><span class="chip s">${pct.toFixed(0)}%</span></div>
     <div class="bar"><i style="width:${Math.min(pct, 100)}%"></i></div>
-    <div class="kv"><span>Jami</span><b>${money(total, c.currency)}</b></div>
+    <div class="kv"><span>${since ? 'Boshlangʻich qarz (' + since + ')' : 'Jami'}</span><b>${money(total, c.currency)}</b></div>
+    <div class="kv"><span>Oylik toʻlov</span><b>${money(monthly, c.currency)}</b></div>
     <div class="kv"><span>Toʻlangan</span><b>${money(paid, c.currency)}</b></div>
     <div class="kv"><span>Qolgan</span><b style="color:var(--ink)">${money(left > 0n ? left : 0n, c.currency)}</b></div>
-    ${next ? `<div class="card sky" style="margin:10px 0 0;padding:12px 14px"><b>Keyingi toʻlov: ${day(next)}</b><div class="small">${money(nextAmount, c.currency)}</div></div>` : '<div class="card sky" style="margin:10px 0 0;padding:12px 14px"><b>Toʻliq toʻlangan</b></div>'}</div>`;
+    ${pays.length ? `<table><tr><th>Sana va vaqt</th><th>Voqea</th><th class="num">Summa</th></tr>${pays.map((p) => { const t = dt(p.paid_at), v = cents(p.amount); return `<tr><td>${t.day}<div class="d">${t.time}</div></td><td>${p.reversal ? 'Bekor qilindi' : 'Toʻlandi'}</td><td class="num">${num(v < 0n ? -v : v)}</td></tr>`; }).join('')}</table>` : ''}
+    ${next ? `<div class="card sky" style="margin:10px 0 0;padding:12px 14px"><b>Keyingi toʻlov: ${day(next)}</b><div class="small">${money(nextAmount, c.currency)}</div></div>` : left <= 0n ? '<div class="card sky" style="margin:10px 0 0;padding:12px 14px"><b>Toʻliq toʻlangan</b></div>' : ''}</div>`;
+}
+
+function carTotals(list) {
+  if (!list.length) return '';
+  const rest = list.map((c) => ({ currency: c.currency, left: cents(c.total) - cents(c.paid_before) - cents(c.paid_in_bot), monthly: cents(c.monthly) }));
+  const sum = (pick) => ['UZS','USD'].filter((c) => rest.some((x) => x.currency === c)).map((c) => money(rest.filter((x) => x.currency === c && x.left > 0n).reduce((t, x) => t + pick(x), 0n), c)).join('<br>');
+  return `<div ${anim('card')}><div class="kv"><span>Mashinalar</span><b>${list.length} ta</b></div><div class="kv"><span>Jami qarz</span><b style="color:var(--ink)">${sum((x) => x.left)}</b></div><div class="kv"><span>Oylik toʻlov</span><b>${sum((x) => x.monthly)}</b></div></div>`;
 }
 
 function render() {
@@ -221,6 +235,7 @@ function render() {
       + `<div ${anim('card')}><div class="namehead"><h2>Aylanmadan xarajatlar</h2></div>${expenseTable(data.expenses.filter((e) => e.source === 'aylanma'))}</div>`;
   } else if (tab === 'cars') {
     html = head('Kredit', 'Mashinalar', 'Oylik toʻlovlar jadvali va qolgan summa.')
+      + carTotals(data.cars || [])
       + ((data.cars || []).length ? data.cars.map(car).join('') : `<div ${anim('card')}>${empty('car', 'Hozircha mashina qoʻshilmagan')}</div>`);
   } else {
     html = head('Barcha xarajatlar', 'Xarajatlar', 'Oʻz hisobingizdan va aylanmadan.')
