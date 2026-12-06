@@ -206,13 +206,38 @@ function carTotals(list) {
   return `<div ${anim('card')}><div class="kv"><span>Mashinalar</span><b>${list.length} ta</b></div><div class="kv"><span>Jami qarz</span><b style="color:var(--ink)">${sum((x) => x.left)}</b></div><div class="kv"><span>Oylik toʻlov</span><b>${sum((x) => x.monthly)}</b></div></div>`;
 }
 
+// what was owed and what of his money was in hand right after every record of one person, in EVERY currency
+// ("0 $" beside a debt of 2 000 000 soʻm would read as "no debt"). Takes the events in the server's order.
+function runningTotals(list) {
+  const owed = {}, hold = {}, out = new Map();
+  const show = (m, prefix) => ['UZS', 'USD'].map((c) => [c, m[prefix + c] ?? 0n]).filter(([, v]) => v !== 0n).map(([c, v]) => money(v, c)).join(' + ');
+  for (const h of list) {
+    owed[h.direction + ':' + h.currency] = cents(h.owedAfter);
+    if (h.heldAfter != null) hold[h.currency] = cents(h.heldAfter);
+    out.set(h, { owed: show(owed, h.direction + ':') || 'yoʻq', held: h.heldAfter == null ? null : (show(hold, '') || '0') });
+  }
+  return out;
+}
+
+// everyone who ever gave him money or whose money he spent, also those with nothing left in hand: the whole history stays reachable
+function aylanmaPeople() {
+  const ids = [...new Set(data.events.filter((e) => e.direction === 'payable').map((e) => e.id))];
+  return ids.map((id) => {
+    const evs = data.events.filter((e) => e.id === id);
+    return { id, name: evs[0].name, n: evs.length, last: evs.reduce((m, e) => (e.at > m ? e.at : m), ''),
+      held: data.held.filter((h) => h.id === id), debts: data.debts.filter((d) => d.id === id && d.direction === 'payable') };
+  }).sort((a, b) => (b.held.length > 0) - (a.held.length > 0) || b.last.localeCompare(a.last));
+}
+
 function render() {
   n = 0;
   const of = (dir) => data.debts.filter((d) => d.direction === dir);
   let html = '', sec = TABS.find((t) => t[0] === tab)[1];
   if (person) {
     // newest first; every record, with what was owed and what of his money was in hand right after it
-    const rows = data.events.filter((h) => h.id === person).sort((a, b) => b.at.localeCompare(a.at));
+    const chrono = data.events.filter((h) => h.id === person); // the server's order: by time, then as written
+    const rows = [...chrono].reverse();
+    const after = runningTotals(chrono);
     const debts = data.debts.filter((d) => d.id === person);
     const hold = data.held.filter((h) => h.id === person);
     const plan = data.plans.filter((p) => p.id === person && !p.covered);
@@ -226,12 +251,13 @@ function render() {
       + (plan.length ? `<div ${anim('card')}><div class="namehead"><h2>Kelishuv</h2><span class="chip s">${plan[0].direction === 'receivable' ? 'u qaytaradi' : 'siz qaytarasiz'}</span></div>${plan.map((p) => `<div class="kv"><span>${day(p.due)}${p.overdue ? ' · muddati oʻtgan' : p.next ? ' · keyingi' : ''}</span><b>${money(cents(p.left), p.currency)}</b></div>`).join('')}</div>` : '')
       + `<div ${anim('card')}><div class="namehead"><h2>Tarix</h2><span class="chip s">${rows.length} ta yozuv</span></div>${rows.length ? `<table><tr><th>Sana va vaqt</th><th>Voqea · keyin</th><th class="num">Summa</th></tr>${rows.map((h) => {
           const v = cents(h.signed), t = dt(h.at);
-          // what was owed, and how much of his money was in hand, right after this record
-          const after = [`${h.direction === 'receivable' ? 'u sizga qarz' : 'qarzingiz'}: ${num(cents(h.owedAfter))}${h.isExpense ? (cents(h.newDebt) > 0n ? ` (+${num(cents(h.newDebt))} yangi)` : ' (oʻzgarmadi)') : ''}`,
-            h.heldAfter == null ? '' : `qoʻlingizda: ${num(cents(h.heldAfter))}`].filter(Boolean).join('<br>');
+          // what was owed, and how much of his money was in hand, right after this record: in every currency
+          const tot = after.get(h);
+          const left = [`${h.direction === 'receivable' ? 'u sizga qarz' : 'qarzingiz'}: ${tot.owed}${h.isExpense ? (cents(h.newDebt) > 0n ? ` (+${money(cents(h.newDebt), h.currency)} yangi)` : ' (oʻzgarmadi)') : ''}`,
+            tot.held == null ? '' : `qoʻlingizda: ${tot.held}`].filter(Boolean).join('<br>');
           const what = `<b style="color:var(--ink);font-weight:600">${esc(h.label)}</b>` + (h.title ? `<div class="d" style="white-space:normal">${esc(h.title)}</div>` : '')
-            + `<div class="d" style="white-space:normal;margin-top:3px">${after}</div>`;
-          const amount = h.isExpense ? num(v < 0n ? -v : v) : (v < 0n ? '− ' : '+ ') + num(v < 0n ? -v : v);
+            + `<div class="d" style="white-space:normal;margin-top:3px">${left}</div>`;
+          const amount = h.isExpense ? money(v < 0n ? -v : v, h.currency) : (v < 0n ? '− ' : '+ ') + money(v < 0n ? -v : v, h.currency);
           const cls = h.isExpense ? '' : v < 0n ? 'minus' : 'plus';
           return `<tr><td>${t.day}<div class="d">${t.time}</div></td><td>${what}</td><td class="num ${cls}">${amount}</td></tr>`;
         }).join('')}</table>` : empty('list', 'Yozuvlar yoʻq')}</div>`;
@@ -251,7 +277,10 @@ function render() {
       + listCard(`Jami: ${totals(list, 'balance').map(([c, v]) => money(v, c)).join(' + ') || '0'}`, `${list.length} ta yozuv · ${day(today())} holatiga`, debtRows(list), empty('users', 'Hozircha qarz yoʻq'));
   } else if (tab === 'aylanma') {
     html = head('Aylanma', 'Qoʻlingizdagi pul', 'Boshqalardan olingan pul: qancha qoldi va nimaga ketdi.')
-      + listCard('Kimning pulidan', 'qoʻlingizda qolgan qism', data.held.map((h) => rrow('s-due', esc(h.name), money(cents(h.amount), h.currency), '', h.id)), empty('swap', 'Aylanmada pul yoʻq'))
+      + listCard('Kimning pulidan', 'qoʻlingizdagi qism · odamni bosing — butun tarix ochiladi', aylanmaPeople().map((p) => rrow(p.held.length ? 's-due' : 's-none', esc(p.name),
+          p.held.length ? p.held.map((h) => money(cents(h.amount), h.currency)).join('<br>') : '0',
+          [p.debts.length ? 'qarzingiz: ' + p.debts.map((d) => money(cents(d.balance), d.currency)).join(' + ') : 'qarz yoʻq', `${p.n} ta yozuv`, `oxirgi: ${dt(p.last).day}`].join(' · '), p.id)),
+        empty('swap', 'Aylanmada hali hech kim yoʻq'))
       + `<div ${anim('card')}><div class="namehead"><h2>Aylanmadan xarajatlar</h2></div>${expenseTable(data.expenses.filter((e) => e.source === 'aylanma'))}</div>`;
   } else if (tab === 'cars') {
     html = head('Kredit', 'Mashinalar', 'Oylik toʻlovlar jadvali va qolgan summa.')
