@@ -170,7 +170,7 @@ function expenseTable(list) {
   if (!list.length) return empty('receipt', 'Hozircha xarajat yoʻq');
   return `<table><tr><th>Sana va vaqt</th><th>Nima</th><th class="num">Summa</th></tr>${list.map((e) => {
     const t = dt(e.occurred_at);
-    return `<tr><td>${t.day}<div class="d">${t.time}</div></td><td><b style="color:var(--ink)">${esc(e.title)}</b><div class="d">${e.source === 'aylanma' ? 'aylanma · ' + esc(e.name) : 'oʻz hisobingiz'}</div></td><td class="num plus">${money(cents(e.amount), e.currency)}</td></tr>`;
+    return `<tr><td>${t.day}<div class="d">${t.time}</div></td><td><b style="color:var(--ink)">${esc(e.title)}</b><div class="d">${e.source === 'aylanma' ? 'aylanma · ' + esc(e.name) : 'oʻz hisobingiz'}</div>${e.note ? `<div class="d" style="white-space:normal">📝 ${esc(e.note)}</div>` : ''}</td><td class="num plus">${money(cents(e.amount), e.currency)}</td></tr>`;
   }).join('')}</table>`;
 }
 
@@ -256,6 +256,7 @@ function render() {
           const left = [`${h.direction === 'receivable' ? 'u sizga qarz' : 'qarzingiz'}: ${tot.owed}${h.isExpense ? (cents(h.newDebt) > 0n ? ` (+${money(cents(h.newDebt), h.currency)} yangi)` : ' (oʻzgarmadi)') : ''}`,
             tot.held == null ? '' : `qoʻlingizda: ${tot.held}`].filter(Boolean).join('<br>');
           const what = `<b style="color:var(--ink);font-weight:600">${esc(h.label)}</b>` + (h.title ? `<div class="d" style="white-space:normal">${esc(h.title)}</div>` : '')
+            + (h.note ? `<div class="d" style="white-space:normal">📝 ${esc(h.note)}</div>` : '')
             + `<div class="d" style="white-space:normal;margin-top:3px">${left}</div>`;
           const amount = h.isExpense ? money(v < 0n ? -v : v, h.currency) : (v < 0n ? '− ' : '+ ') + money(v < 0n ? -v : v, h.currency);
           const cls = h.isExpense ? '' : v < 0n ? 'minus' : 'plus';
@@ -267,7 +268,7 @@ function render() {
     const tile = (icon, label, value) => `<div ${anim('card')}><div class="ico">${ic(icon)}</div><div class="small">${label}</div><div class="val">${value}</div></div>`;
     html = head('Bugun · ' + day(today()), 'Pul hisobi', 'Barcha yozuvlar asosida, sana va vaqti bilan.')
       + `<div class="grid">${tile('in', 'Sizga qarzdorlar', sumHtml(of('receivable'), 'balance'))}${tile('out', 'Sizning qarzingiz', sumHtml(of('payable'), 'balance'))}${tile('swap', 'Qoʻlingizdagi aylanma', sumHtml(data.held, 'amount'))}${tile('receipt', 'Shu oy xarajat', sumHtml(spent, 'amount'))}</div>`
-      + listCard('Soʻnggi xarajatlar', 'oxirgi 5 ta yozuv', data.expenses.slice(0, 5).map((e) => rrow(e.source === 'aylanma' ? 's-due' : 's-none', esc(e.title), money(cents(e.amount), e.currency), `${dt(e.occurred_at).day} · ${dt(e.occurred_at).time} · ${e.source === 'aylanma' ? 'aylanma: ' + esc(e.name) : 'oʻz hisobingiz'}`)), empty('receipt', 'Hozircha xarajat yoʻq'))
+      + listCard('Soʻnggi xarajatlar', 'oxirgi 5 ta yozuv', data.expenses.slice(0, 5).map((e) => rrow(e.source === 'aylanma' ? 's-due' : 's-none', esc(e.title), money(cents(e.amount), e.currency), `${dt(e.occurred_at).day} · ${dt(e.occurred_at).time} · ${e.source === 'aylanma' ? 'aylanma: ' + esc(e.name) : 'oʻz hisobingiz'}${e.note ? ' · 📝 ' + esc(e.note) : ''}`)), empty('receipt', 'Hozircha xarajat yoʻq'))
       + listCard('Eslatmalar', 'qoʻyilgan eslatmalar, sanasi bilan', (data.reminders || []).map((r) => rrow(r.status === 'sent' ? 's-late' : 's-due', esc(r.text), `${dt(r.due_at).day} · ${dt(r.due_at).time}`,
           [r.person && esc(r.person), r.car && esc(r.car), r.status === 'sent' ? 'yuborilgan, «Bajarildi» bosilmagan' : ''].filter(Boolean).join(' · '))), empty('cal', 'Hozircha eslatma yoʻq'));
   } else if (tab === 'receivable' || tab === 'payable') {
